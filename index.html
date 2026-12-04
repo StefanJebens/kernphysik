@@ -745,6 +745,13 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
 .b-drop { fill: #64b5f6; }
 .b-gen-tap { fill: #8a929c; }
 
+/* Umschalter volle Namen / nur Benutzernamen: unscheinbar, aber mit fingergroßer Trefferfläche (iPad) */
+.ov-legend .ov-auge { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: -11px 0 -11px 2px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--muted); opacity: .35; cursor: pointer; vertical-align: middle; -webkit-tap-highlight-color: transparent; }
+.ov-legend .ov-auge:hover, .ov-legend .ov-auge:focus-visible { opacity: .7; }
+.ov-legend .ov-auge:focus-visible { outline: 2px solid var(--focus, #2a6fd6); outline-offset: -2px; }
+.ov-legend .ov-auge svg { width: 17px; height: 17px; display: block; }
+
 </style>
 </head>
 <body>
@@ -6797,6 +6804,39 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
   function sortDe(a, b) { return String(a).localeCompare(String(b), 'de', { sensitivity: 'base' }); }
   function weekByN(n) { for (var i = 0; i < D.weeks.length; i++) if (D.weeks[i].n === n) return D.weeks[i]; return null; }
 
+  // ---------- Volle Namen oder nur Benutzernamen ----------
+  // Ein einziger Zustand für alle Projekte und Ansichten (gleiche Internetadresse → gleicher Tab-Speicher). Er gilt nur für die
+  // aktuelle Lehrer-Anmeldung: Nach jeder neuen Anmeldung sind zuerst nur die Benutzernamen zu sehen (Anmeldezeit vergleichen;
+  // die Verwaltung löscht den Zustand zusätzlich beim Anmelden und Abmelden). Die Reihenfolge bleibt immer nach Nachnamen.
+  var NAMEN = 'lernseiten.namen';
+  function anmeldezeit() {
+    var u = window.LS && LS.auth && LS.auth.currentUser, m = u && u.metadata;
+    return String((m && (m.lastSignInTime || m.creationTime)) || '');
+  }
+  function namenSichtbar() {
+    try { var x = JSON.parse(sessionStorage.getItem(NAMEN) || 'null'); return !!(x && x.an === true && x.login === anmeldezeit()); } catch (e) { return false; }
+  }
+  function namenUmschalten() {
+    var an = !namenSichtbar();
+    try { sessionStorage.setItem(NAMEN, JSON.stringify({ an: an, login: anmeldezeit() })); } catch (e) { /* egal */ }
+    if (ansicht) ansicht.inhalt();
+    var b = document.getElementById('ov-auge');
+    if (b) b.focus();
+  }
+  function nameListe(s) { return namenSichtbar() ? s.nn + ', ' + s.vn : s.bn; }
+  function nameVoll(s) { return namenSichtbar() ? s.vn + ' ' + s.nn : s.bn; }
+  function nameMitBn(s) { return namenSichtbar() ? s.vn + ' ' + s.nn + ' (' + s.bn + ')' : s.bn; }
+  function nameDatei(s) { return namenSichtbar() ? s.nn + '_' + s.vn : s.bn; }
+  var AUGE = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1.6 12S5.5 5.2 12 5.2 22.4 12 22.4 12 18.5 18.8 12 18.8 1.6 12 1.6 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/>';
+  // Unscheinbarer Umschalter am Ende der Legende: offenes Auge = volle Namen, durchgestrichenes Auge = nur Benutzernamen
+  function auge() {
+    var an = namenSichtbar();
+    var b = h('button', { type: 'button', class: 'ov-auge' + (an ? '' : ' zu'), id: 'ov-auge', 'aria-label': an ? 'Nur Benutzernamen zeigen' : 'Volle Namen zeigen' });
+    b.innerHTML = AUGE + (an ? '' : '<path d="M3.5 3.5l17 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>') + '</svg>';
+    b.addEventListener('click', namenUmschalten);
+    return b;
+  }
+
   // ---------- Daten ----------
   function abonnieren() {
     if (abos.length) return;
@@ -6808,6 +6848,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     tick = setInterval(function () { if (ansicht) ansicht.status(); }, 5000);
   }
   KP.lehrerStop = function () {
+    try { sessionStorage.removeItem(NAMEN); } catch (e) { /* egal */ }
     abos.forEach(function (f) { f(); });
     abos = [];
     clearInterval(tick);
@@ -6921,7 +6962,14 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     main.appendChild(h('h1', { class: 'ov-h1' }, 'Übersicht'));
     main.appendChild(box);
     ansicht = {
-      inhalt: function () { box.textContent = ''; if (!bereit()) { box.appendChild(h('p', { class: 'muted' }, 'Lade Daten …')); return; } if (sid) schuelerAnsicht(box, sid); else wochenAnsicht(box); },
+      inhalt: function () {
+        var fokus = document.activeElement && document.activeElement.id === 'ov-auge';
+        box.textContent = '';
+        if (!bereit()) { box.appendChild(h('p', { class: 'muted' }, 'Lade Daten …')); return; }
+        if (sid) schuelerAnsicht(box, sid); else wochenAnsicht(box);
+        // Beim Neuaufbau (z. B. neue Daten) bleibt der Fokus auf dem Auge
+        if (fokus) { var b = document.getElementById('ov-auge'); if (b) b.focus(); }
+      },
       status: function () { var rows = box.querySelectorAll('[data-online]'); for (var i = 0; i < rows.length; i++) setOnline(rows[i], rows[i].getAttribute('data-online')); }
     };
     ansicht.inhalt();
@@ -6961,14 +7009,14 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     var g = gs.filter(function (x) { return x.id === wahl.gruppe; })[0];
     var wk = weekByN(n), cols = spalten(n), T = titel(n), def = KP.WEEKS[n];
     box.appendChild(h('h2', { class: 'ov-h2' }, 'Thema ' + n + ': ' + wk.title));
-    var head = h('tr', null, h('th', { class: 'ov-name', scope: 'col' }, 'Name'), h('th', { scope: 'col', class: 'ov-st' }, h('span', { class: 'sr' }, 'Verbindung')),
+    var head = h('tr', null, h('th', { class: 'ov-name', scope: 'col' }, namenSichtbar() ? 'Name' : 'Benutzername'), h('th', { scope: 'col', class: 'ov-st' }, h('span', { class: 'sr' }, 'Verbindung')),
       cols.map(function (id, i) { return h('th', { scope: 'col', class: 'ov-ch', title: (T[id] || id) }, String(i + 1)); }),
       h('th', { scope: 'col', class: 'ov-done' }, 'Erledigt'), h('th', { scope: 'col', class: 'ov-last' }, 'Zuletzt aktiv'), h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Aktionen')));
     var body = h('tbody');
     var list = schuelerDer(g);
     list.forEach(function (s) {
       var z = zellen(n, statusVon(s.sid, n));
-      var nameBtn = h('a', { class: 'ov-nm', href: '#uebersicht-s-' + s.sid, id: 'nm-' + s.sid }, s.nn + ', ' + s.vn);
+      var nameBtn = h('a', { class: 'ov-nm', href: '#uebersicht-s-' + s.sid, id: 'nm-' + s.sid }, nameListe(s));
       var liveB = h('button', { type: 'button', class: 'btn small ghost ov-live', id: 'live-' + s.sid }, 'Live');
       liveB.addEventListener('click', function () { liveAuf(s.sid); });
       var abB = h('button', { type: 'button', class: 'btn small ghost ov-abm', id: 'abm-' + s.sid }, 'Abmelden');
@@ -6976,7 +7024,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       var dot = h('span', { class: 'ov-dot', 'data-online': s.sid }, h('span', { class: 'sr' }));
       setOnline(dot, s.sid);
       var tr = h('tr', { 'data-sid': s.sid },
-        h('th', { scope: 'row', class: 'ov-name' }, nameBtn, h('span', { class: 'ov-bn' }, s.bn)),
+        h('th', { scope: 'row', class: 'ov-name' }, nameBtn, namenSichtbar() ? h('span', { class: 'ov-bn' }, s.bn) : null),
         h('td', { class: 'ov-st' }, dot),
         z.z.map(function (c, i) { return zelleEl(c, (i + 1) + ': ' + (T[c.id] || c.id)); }),
         h('td', { class: 'ov-done' }, z.fertig + '/' + z.pflicht),
@@ -6999,12 +7047,12 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
   function legende(aufgaben) {
     return h('div', { class: 'ov-legend' },
       h('p', null,
-        h('span', { class: 'ov-li' }, h('span', { class: 'ov-key ov-ok' }, '✓'), ' gelöst (kleine Zahl: Fehlversuche)'), ' ',
-        h('span', { class: 'ov-li' }, h('span', { class: 'ov-key ov-akt' }, '●'), ' aktuelle Aufgabe mit Fehlversuchen'), ' ',
-        h('span', { class: 'ov-li' }, h('span', { class: 'ov-key ov-offen' }, '✗'), ' noch nicht gelöst'), ' ',
+        h('span', { class: 'ov-li' }, h('span', { class: 'ov-key ov-ok' }, '✓'), ' gelöst'), ' ',
+        h('span', { class: 'ov-li' }, h('span', { class: 'ov-key ov-akt' }, '●'), ' aktuelle Aufgabe'), ' ',
+        h('span', { class: 'ov-li' }, h('span', { class: 'ov-key ov-offen' }, '✗'), ' nicht gelöst'), ' ',
         h('span', { class: 'ov-li' }, h('span', { class: 'ov-dot an inl' }), ' angemeldet'), ' ',
         h('span', { class: 'ov-li' }, h('span', { class: 'ov-dot hg inl' }), ' im Hintergrund'), ' ',
-        h('span', { class: 'ov-li' }, h('span', { class: 'ov-dot stoer inl' }), ' Verbindung gestört')),
+        h('span', { class: 'ov-li' }, h('span', { class: 'ov-dot stoer inl' }), ' Verbindung gestört'), auge()),
       aufgaben ? h('p', { class: 'ov-tasks' }, aufgaben.join(' · ')) : null);
   }
   function schuelerAnsicht(box, sid) {
@@ -7014,8 +7062,8 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     box.appendChild(h('p', { class: 'back' }, h('a', { href: '#uebersicht', id: 'zur-woche' }, '← Zurück zur Themenansicht')));
     var dot = h('span', { class: 'ov-dot', 'data-online': sid }, h('span', { class: 'sr' }));
     setOnline(dot, sid);
-    box.appendChild(h('h2', { class: 'ov-h2' }, s.vn + ' ' + s.nn));
-    box.appendChild(h('p', { class: 'ov-meta' }, 'Benutzername ', h('strong', null, s.bn), ' · Lerngruppe ' + (gn || '–') + ' · zuletzt aktiv: ' + wann((S.zuletzt || {})[sid]) + ' · ', dot, h('span', { class: 'ov-ontext', id: 'ov-ontext' }, online(sid).text)));
+    box.appendChild(h('h2', { class: 'ov-h2' }, nameVoll(s)));
+    box.appendChild(h('p', { class: 'ov-meta' }, namenSichtbar() ? ['Benutzername ', h('strong', null, s.bn), ' · '] : null, 'Lerngruppe ' + (gn || '–') + ' · zuletzt aktiv: ' + wann((S.zuletzt || {})[sid]) + ' · ', dot, h('span', { class: 'ov-ontext', id: 'ov-ontext' }, online(sid).text)));
     var max = 0;
     D.weeks.forEach(function (wk) { max = Math.max(max, spalten(wk.n).length); });
     var head = h('tr', null, h('th', { scope: 'col', class: 'ov-name' }, 'Thema'));
@@ -7061,7 +7109,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     upd['sperren/' + sid + '/' + se.uid] = Math.round(LS.jetzt() + 120000);
     LS.ref('').update(upd).then(function () {
       var s = S.schueler[sid];
-      LS.hinweis((s ? s.vn + ' ' + s.nn : 'Schüler') + ' wurde abgemeldet.');
+      LS.hinweis((s ? nameVoll(s) : 'Schüler') + ' wurde abgemeldet.');
     }).catch(function (e) { LS.hinweis(LS.fehlertext(e), true); });
   }
   function zuruecksetzen(g) {
@@ -7103,7 +7151,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     var zu = h('button', { type: 'button', class: 'btn small', id: 'live-zu' }, 'Schließen');
     var hint = h('span', { class: 'live-hint', id: 'live-hint' });
     var bg = h('div', { class: 'live-bg', id: 'live' }, h('div', { class: 'live' },
-      h('div', { class: 'live-head' }, h('strong', { class: 'live-name' }, s.vn + ' ' + s.nn), chip, hint, h('span', { class: 'grow' }),
+      h('div', { class: 'live-head' }, h('strong', { class: 'live-name' }, nameVoll(s)), chip, hint, h('span', { class: 'grow' }),
         h('label', { class: 'live-sel' }, 'Anzeige: ', sel), LS.verbindungsChip('Deine Verbindung: gut', 'Deine Verbindung: gestört'), zu),
       frame));
     document.body.appendChild(bg);
@@ -7180,27 +7228,27 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
   }
   var ZEICHEN = 'Zeichen: ✓ gelöst (Zahl: Fehlversuche vor der Lösung) · ● aktuelle Aufgabe (Zahl: Fehlversuche) · ✗ noch nicht gelöst';
   function excelWoche(g, n) {
-    var wk = weekByN(n), cols = spalten(n), list = schuelerDer(g);
+    var wk = weekByN(n), cols = spalten(n), list = schuelerDer(g), voll = namenSichtbar();
     var rows = [[{ v: D.meta.longTitle + ' · ' + g.name + ' · Thema ' + n + ': ' + wk.title, s: X.titel }], [{ v: stand(), s: X.klein }], []];
-    rows.push([{ v: 'Nachname', s: X.kopf }, { v: 'Vorname', s: X.kopf }, { v: 'Benutzername', s: X.kopf }]
+    rows.push((voll ? [{ v: 'Nachname', s: X.kopf }, { v: 'Vorname', s: X.kopf }, { v: 'Benutzername', s: X.kopf }] : [{ v: 'Benutzername', s: X.kopf }])
       .concat(cols.map(function (id, i) { return { v: String(i + 1), s: X.kopf }; }), [{ v: 'Erledigt', s: X.kopf }, { v: 'Zuletzt aktiv', s: X.kopf }]));
     list.forEach(function (s) {
       var z = zellen(n, statusVon(s.sid, n));
-      rows.push([{ v: s.nn, s: X.rahmen }, { v: s.vn, s: X.rahmen }, { v: s.bn, s: X.rahmen }]
+      rows.push((voll ? [{ v: s.nn, s: X.rahmen }, { v: s.vn, s: X.rahmen }, { v: s.bn, s: X.rahmen }] : [{ v: s.bn, s: X.rahmen }])
         .concat(z.z.map(function (c) { return { v: zelleText(c), s: ART[c.art] }; }),
           [{ v: z.fertig + '/' + z.pflicht, s: X.rahmen }, { v: wann((S.zuletzt || {})[s.sid], 'abs'), s: X.rahmen }]));
     });
     rows.push([]);
     rows.push([{ v: ZEICHEN, s: X.klein }]);
     aufgabenListe(n).forEach(function (t) { rows.push([{ v: t, s: X.klein }]); });
-    var blob = LS.xlsx([{ name: 'Thema ' + n, spalten: [18, 14, 13].concat(cols.map(function () { return 6; }), [9, 17]), zeilen: rows, fix: { z: 4, s: 3 } }]);
+    var blob = LS.xlsx([{ name: 'Thema ' + n, spalten: (voll ? [18, 14, 13] : [14]).concat(cols.map(function () { return 6; }), [9, 17]), zeilen: rows, fix: { z: 4, s: voll ? 3 : 1 } }]);
     LS.speichern(blob, LS.dateiname('Kernphysik_' + g.name + '_Thema_' + (n < 10 ? '0' : '') + n) + '.xlsx');
   }
   function excelSchueler(sid) {
     var s = S.schueler[sid], max = 0;
     D.weeks.forEach(function (wk) { max = Math.max(max, spalten(wk.n).length); });
     var gn = Object.keys(s.gr || {}).filter(function (g) { return S.gruppen[g]; }).map(function (g) { return S.gruppen[g].name; }).join(', ');
-    var rows = [[{ v: D.meta.longTitle + ' · ' + s.vn + ' ' + s.nn + ' (' + s.bn + ')' + (gn ? ' · ' + gn : ''), s: X.titel }],
+    var rows = [[{ v: D.meta.longTitle + ' · ' + nameMitBn(s) + (gn ? ' · ' + gn : ''), s: X.titel }],
       [{ v: stand() + ' · zuletzt aktiv: ' + wann((S.zuletzt || {})[sid], 'abs'), s: X.klein }], []];
     var head = [{ v: 'Thema', s: X.kopf }, { v: 'Thema', s: X.kopf }];
     for (var i = 0; i < max; i++) head.push({ v: String(i + 1), s: X.kopf });
@@ -7216,7 +7264,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     rows.push([]);
     rows.push([{ v: ZEICHEN + ' · grau: dieses Thema hat weniger Aufgaben', s: X.klein }]);
     var blob = LS.xlsx([{ name: s.bn, spalten: [8, 40].concat(new Array(max).fill(6), [9]), zeilen: rows, fix: { z: 4, s: 2 } }]);
-    LS.speichern(blob, LS.dateiname('Kernphysik_' + s.nn + '_' + s.vn) + '.xlsx');
+    LS.speichern(blob, LS.dateiname('Kernphysik_' + nameDatei(s)) + '.xlsx');
   }
   var FARBE = { ok: [200, 230, 201], akt: [255, 236, 179], offen: [255, 205, 210], nix: [214, 217, 222] };
   var STIFT = { ok: [27, 94, 32], akt: [176, 110, 0], offen: [183, 28, 28] };
@@ -7288,15 +7336,16 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
   }
   function pdfWoche(g, n) {
     var wk = weekByN(n), cols = spalten(n), list = schuelerDer(g), d = LS.pdf({ quer: true });
-    var frei = d.W - 72 - 150 - 70 - 46 - 84, cw = Math.min(34, Math.floor(frei / Math.max(1, cols.length)));
-    var breiten = [150, 70].concat(cols.map(function () { return cw; }), [46, 84]);
+    var voll = namenSichtbar(), vorn = voll ? [150, 70] : [110];
+    var frei = d.W - 72 - vorn.reduce(function (a, b) { return a + b; }, 0) - 46 - 84, cw = Math.min(34, Math.floor(frei / Math.max(1, cols.length)));
+    var breiten = vorn.concat(cols.map(function () { return cw; }), [46, 84]);
     pdfTabelle(d, {
       titel: D.meta.longTitle + ' · ' + g.name + ' · Thema ' + n + ': ' + wk.title,
-      kopf: ['Name', 'Benutzername'].concat(cols.map(function (id, i) { return String(i + 1); }), ['Erledigt', 'Zuletzt aktiv']),
-      links: 2, breiten: breiten,
+      kopf: (voll ? ['Name', 'Benutzername'] : ['Benutzername']).concat(cols.map(function (id, i) { return String(i + 1); }), ['Erledigt', 'Zuletzt aktiv']),
+      links: voll ? 2 : 1, breiten: breiten,
       zeilen: list.map(function (s) {
         var z = zellen(n, statusVon(s.sid, n));
-        return { links: [s.nn + ', ' + s.vn, s.bn], zellen: z.z, rechts: [z.fertig + '/' + z.pflicht, wann((S.zuletzt || {})[s.sid], 'abs')] };
+        return { links: voll ? [s.nn + ', ' + s.vn, s.bn] : [s.bn], zellen: z.z, rechts: [z.fertig + '/' + z.pflicht, wann((S.zuletzt || {})[s.sid], 'abs')] };
       }),
       legende: aufgabenListe(n)
     });
@@ -7310,7 +7359,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     var breiten = [250]; for (var i = 0; i < max; i++) breiten.push(cw); breiten.push(46);
     var kopfT = ['Thema']; for (var k = 0; k < max; k++) kopfT.push(String(k + 1)); kopfT.push('Erledigt');
     pdfTabelle(d, {
-      titel: D.meta.longTitle + ' · ' + s.vn + ' ' + s.nn + ' (' + s.bn + ')',
+      titel: D.meta.longTitle + ' · ' + nameMitBn(s),
       unter: (gn ? 'Lerngruppe ' + gn + ' · ' : '') + 'zuletzt aktiv: ' + wann((S.zuletzt || {})[sid], 'abs') + ' · grau: dieses Thema hat weniger Aufgaben',
       kopf: kopfT, links: 1, breiten: breiten, rowH: 22,
       zeilen: D.weeks.map(function (wk) {
@@ -7320,7 +7369,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       }),
       legende: null
     });
-    LS.speichern(d.blob(D.meta.longTitle + ' ' + s.vn + ' ' + s.nn), LS.dateiname('Kernphysik_' + s.nn + '_' + s.vn) + '.pdf');
+    LS.speichern(d.blob(D.meta.longTitle + ' ' + nameVoll(s)), LS.dateiname('Kernphysik_' + nameDatei(s)) + '.pdf');
   }
 })();
 
