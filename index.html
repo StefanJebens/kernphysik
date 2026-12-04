@@ -6797,8 +6797,9 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
   var KP = window.KP, h = KP.h, D = KP.DATA;
   var PID = 'kernphysik10';
   var S = leer(), abos = [], tick = null, ansicht = null, live = null;
-  var wahl = { gruppe: null, woche: 1 };
-  try { var w0 = JSON.parse(sessionStorage.getItem('ls.ueb') || 'null'); if (w0) wahl = w0; } catch (e) { /* egal */ }
+  // Lerngruppe: gilt für alle Projekte (fehlt sie in einem Projekt, erscheint dort die erste Lerngruppe)
+  var wahl = { gruppe: null };
+  try { var w0 = JSON.parse(sessionStorage.getItem('ls.ueb') || 'null'); if (w0 && w0.gruppe) wahl.gruppe = w0.gruppe; } catch (e) { /* egal */ }
   function leer() { return { gruppen: {}, schueler: {}, status: {}, zuletzt: {}, sitzungen: {}, da: {} }; }
   function merk() { try { sessionStorage.setItem('ls.ueb', JSON.stringify(wahl)); } catch (e) { /* egal */ } }
   function sortDe(a, b) { return String(a).localeCompare(String(b), 'de', { sensitivity: 'base' }); }
@@ -6822,6 +6823,22 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     if (ansicht) ansicht.inhalt();
     var b = document.getElementById('ov-auge');
     if (b) b.focus();
+  }
+  // Thema: jedes Projekt merkt sich sein zuletzt gewähltes Thema bis zur nächsten Lehrer-Anmeldung; ein Projekt übernimmt nie
+  // das Thema eines anderen. Gibt es das gemerkte Thema nicht, erscheint das erste Thema.
+  var THEMEN = 'lernseiten.themen';
+  function themaGemerkt() {
+    var n = null;
+    try { var x = JSON.parse(sessionStorage.getItem(THEMEN) || 'null'); if (x && x.login === anmeldezeit() && x.p) n = x.p[PID]; } catch (e) { /* egal */ }
+    return weekByN(n) ? n : D.weeks[0].n;
+  }
+  function themaMerken(n) {
+    try {
+      var x = JSON.parse(sessionStorage.getItem(THEMEN) || 'null');
+      if (!x || x.login !== anmeldezeit() || !x.p) x = { login: anmeldezeit(), p: {} };
+      x.p[PID] = n;
+      sessionStorage.setItem(THEMEN, JSON.stringify(x));
+    } catch (e) { /* egal */ }
   }
   function nameListe(s) { return namenSichtbar() ? s.nn + ', ' + s.vn : s.bn; }
   function nameVoll(s) { return namenSichtbar() ? s.vn + ' ' + s.nn : s.bn; }
@@ -6848,7 +6865,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     tick = setInterval(function () { if (ansicht) ansicht.status(); }, 5000);
   }
   KP.lehrerStop = function () {
-    try { sessionStorage.removeItem(NAMEN); } catch (e) { /* egal */ }
+    try { sessionStorage.removeItem(NAMEN); sessionStorage.removeItem(THEMEN); } catch (e) { /* egal */ }
     abos.forEach(function (f) { f(); });
     abos = [];
     clearInterval(tick);
@@ -7000,10 +7017,10 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       return;
     }
     box.appendChild(gruppenWahl(gs));
-    var n = wahl.woche;
+    var n = themaGemerkt();
     box.appendChild(h('div', { class: 'ov-seg ov-weeks', role: 'group', 'aria-label': 'Thema' }, h('span', { class: 'ov-lbl' }, 'Thema'), D.weeks.map(function (wk) {
       var b = h('button', { type: 'button', class: 'ov-btn' + (wk.n === n ? ' on' : ''), 'aria-pressed': String(wk.n === n), id: 'wo-' + wk.n, title: wk.title }, String(wk.n));
-      b.addEventListener('click', function () { wahl.woche = wk.n; merk(); ansicht.inhalt(); });
+      b.addEventListener('click', function () { themaMerken(wk.n); ansicht.inhalt(); });
       return b;
     })));
     var g = gs.filter(function (x) { return x.id === wahl.gruppe; })[0];
@@ -7174,7 +7191,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       var se = S.sitzungen[sid], m = se && se.projekt === PID && /^(?:thema|woche)-(\d+)$/.exec(se.ort || '');
       if (!L.folgen) return +sel.value;
       if (m) return +m[1];
-      return L.n || wahl.woche || 1;
+      return L.n || themaGemerkt();
     }
     L.status = function () {
       var se = S.sitzungen[sid], cls = 'aus', t = 'nicht angemeldet';
