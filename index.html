@@ -752,6 +752,9 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
 .ov-legend .ov-auge:focus-visible { outline: 2px solid var(--focus, #2a6fd6); outline-offset: -2px; }
 .ov-legend .ov-auge svg { width: 17px; height: 17px; display: block; }
 
+/* Noch nie in diesem Projekt angemeldet: Kreis unsichtbar (nimmt aber seinen Platz ein), steht nicht in der Legende */
+.ov-dot.nie { border-color: transparent; background: transparent; }
+
 </style>
 </head>
 <body>
@@ -6522,7 +6525,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       var g = null;
       try { g = JSON.parse(sessionStorage.getItem('ls.schueler') || 'null'); } catch (e) { g = null; }
       if (g && u && u.isAnonymous) return wiederAnmelden(g, u);
-      if (g) { merkSchueler(false); DB.meldung = 'Bitte melde dich neu an.'; }
+      if (g) { merkSchueler(false); DB.meldung = 'Bitte melde dich neu an.'; zurAnmeldung(); }
     }).catch(function () { DB.status = 'fehler'; }).then(function () { return KP.mode !== vorher; });
   };
 
@@ -6588,6 +6591,12 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     DB.uid = u.uid;
     return LS.lesen('sitzungen/' + g.sid).then(function (se) {
       if (!se || se.uid !== u.uid) throw msg('Du wurdest abgemeldet. Melde dich neu an.');
+      // Länger als 16 Minuten (plus eine Minute Puffer) ohne Eingabe: Die Sitzung ist beendet und wird nicht fortgesetzt,
+      // auch nicht beim Neuladen oder wenn der Browser einen alten Tab wiederherstellt. Der verwaiste Eintrag wird gelöscht.
+      if (LS.jetzt() - (se.akt || se.puls || 0) > 17 * 60000) {
+        LS.ref('sitzungen/' + g.sid).remove().catch(function () { /* egal */ });
+        throw msg('Du wurdest nach 16 Minuten ohne Eingabe abgemeldet. Melde dich neu an.');
+      }
       DB.sid = g.sid;
       DB.bn = g.bn;
       return LS.ref('sitzungen/' + g.sid).update({ puls: LS.TS, hg: false, ort: ort(), akt: LS.TS });
@@ -6596,7 +6605,13 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       DB.sid = null;
       DB.bn = null;
       DB.meldung = e.lsText || 'Bitte melde dich neu an.';
+      zurAnmeldung();
     });
+  }
+  // Anmeldung nicht wiederhergestellt: Die Startseite mit Hinweis und Anmeldefeld zeigen, nicht die zuletzt offene Themenseite im
+  // Testmodus (dort würde der Schüler weiterarbeiten, ohne dass etwas in der Datenbank ankommt)
+  function zurAnmeldung() {
+    try { history.replaceState(null, '', location.pathname + location.search + '#start'); } catch (e) { /* egal */ }
   }
   function datenLaden() {
     var base = PID + '/' + DB.sid;
@@ -6925,9 +6940,22 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     };
   }
   function statusVon(sid, n) { return ((S.status[sid] || {})['w' + n]) || {}; }
-  function online(sid) {
+  // Sitzung dieses Projekts, die noch lebt. Liegt die letzte gemeldete Eingabe mehr als 17 Minuten zurück (16 Minuten bis zur
+  // automatischen Abmeldung plus eine Minute Puffer, weil Hintergrund-Tabs seltener melden), läuft die Seite des Schülers nicht
+  // mehr (PC aus, Browser zu, Tab eingefroren) – dann gilt er als abgemeldet. In der Datenbank wird dabei nichts gelöscht:
+  // Meldet sich seine Seite wieder (z. B. nach einem Internetausfall), ist er wieder angemeldet und seine Antworten kommen an.
+  var VERWAIST = 17 * 60000;
+  function sitzung(sid) {
     var se = S.sitzungen[sid];
-    if (!se || se.projekt !== PID) return { art: 'aus', text: 'nicht angemeldet' };
+    if (!se || se.projekt !== PID) return null;
+    if (LS.jetzt() - (se.akt || se.puls || 0) > VERWAIST) return null;
+    return se;
+  }
+  function angemeldet(sid) { return !!sitzung(sid); }
+  function online(sid) {
+    var se = sitzung(sid);
+    // „Zuletzt aktiv“ wird bei jeder Anmeldung in diesem Projekt gesetzt; fehlt es, war der Schüler hier noch nie angemeldet
+    if (!se) return (S.zuletzt || {})[sid] ? { art: 'aus', text: 'nicht angemeldet' } : { art: 'nie', text: 'noch nie angemeldet' };
     if (se.hg) return { art: 'hg', text: 'Seite im Hintergrund' };
     if (LS.jetzt() - (se.puls || 0) > 75000) return { art: 'stoer', text: 'Verbindung gestört' };
     return { art: 'an', text: 'angemeldet · ' + (se.ort && se.ort !== 'start' ? se.ort.replace(/^(?:thema|woche)-/, 'Thema ') : 'Startseite') };
@@ -6999,7 +7027,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     var t = el.querySelector('.sr');
     if (t) t.textContent = o.text;
     var row = el.closest('tr');
-    if (row) { var ab = row.querySelector('.ov-abm'); if (ab) ab.hidden = o.art === 'aus'; }
+    if (row) { var ab = row.querySelector('.ov-abm'); if (ab) ab.hidden = !angemeldet(sid); }
   }
   function gruppenWahl(gs) {
     if (!gs.some(function (g) { return g.id === wahl.gruppe; })) wahl.gruppe = gs.length ? gs[0].id : null;
@@ -7038,6 +7066,7 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       liveB.addEventListener('click', function () { liveAuf(s.sid); });
       var abB = h('button', { type: 'button', class: 'btn small ghost ov-abm', id: 'abm-' + s.sid }, 'Abmelden');
       abB.addEventListener('click', function () { abmelden(s.sid); });
+      abB.hidden = !angemeldet(s.sid);
       var dot = h('span', { class: 'ov-dot', 'data-online': s.sid }, h('span', { class: 'sr' }));
       setOnline(dot, s.sid);
       var tr = h('tr', { 'data-sid': s.sid },
@@ -7107,13 +7136,13 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
     pdf.addEventListener('click', function () { pdfSchueler(sid); });
     var abB = h('button', { type: 'button', class: 'btn ghost ov-abm', id: 'abm-' + sid }, 'Abmelden');
     abB.addEventListener('click', function () { abmelden(sid); });
-    abB.hidden = online(sid).art === 'aus';
+    abB.hidden = !angemeldet(sid);
     box.appendChild(h('div', { class: 'ov-actions' }, liveB, xl, pdf, abB));
     ansicht.status = function () {
       setOnline(dot, sid);
       var t = document.getElementById('ov-ontext');
       if (t) t.textContent = online(sid).text;
-      abB.hidden = online(sid).art === 'aus';
+      abB.hidden = !angemeldet(sid);
     };
   }
 
@@ -7188,14 +7217,14 @@ body.ansicht .wkbar .back, body.ansicht #week-reset, body.ansicht .wk-foot, body
       L.cb = L.ref.on('value', function (snap) { L.daten = snap.val(); senden(); });
     }
     function ziel() {
-      var se = S.sitzungen[sid], m = se && se.projekt === PID && /^(?:thema|woche)-(\d+)$/.exec(se.ort || '');
+      var se = sitzung(sid), m = se && /^(?:thema|woche)-(\d+)$/.exec(se.ort || '');
       if (!L.folgen) return +sel.value;
       if (m) return +m[1];
       return L.n || themaGemerkt();
     }
     L.status = function () {
-      var se = S.sitzungen[sid], cls = 'aus', t = 'nicht angemeldet';
-      if (se && se.projekt === PID) {
+      var se = sitzung(sid), cls = 'aus', t = 'nicht angemeldet';
+      if (se) {
         var alter = LS.jetzt() - (se.puls || 0), grenze = Date.now() - L.offen < 6000 ? 35000 : 3000;
         if (se.hg) { cls = 'hg'; t = 'Seite im Hintergrund'; }
         else if (alter > grenze) { cls = 'stoer'; t = 'Verbindung gestört'; }
